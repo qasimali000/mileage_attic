@@ -84,3 +84,9 @@ Note: the filesystem on Railway is ephemeral, so the distance cache resets on ea
 ```
 
 Responds with an SSE stream: `warning` events for skipped lines, `progress` events per journey, and a final `done` event containing rows, daily totals, summary, and the complete CSV.
+
+### iOS app
+
+The native iOS client (separate project) signs in with `POST /auth/register` plus `"client": "ios"`. That skips Turnstile and returns a `token` in the JSON body instead of setting a cookie. It then sends `Authorization: Bearer <token>` on `/calculate`, `/auth/me`, and `/auth/logout`.
+
+`DELETE /auth/account` deletes the signed-in user, their sessions and run log (works with the cookie or a bearer token; required by App Store guideline 5.1.1(v)).

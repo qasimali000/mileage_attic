@@ -108,8 +108,16 @@ def _error(msg, status):
     return jsonify({"error": msg}), status
 
 
+def _request_token():
+    """Session token from the web cookie or, for the iOS app, an Authorization: Bearer header."""
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Bearer "):
+        return header[7:].strip() or None
+    return request.cookies.get(COOKIE)
+
+
 def current_email():
-    token = request.cookies.get(COOKIE)
+    token = _request_token()
     if not token:
         return None
     row = db.execute(
@@ -175,7 +183,8 @@ def register():
     phone = normalise_uk_mobile(str(body.get("phone", "")))
     if not phone:
         return _error("Enter a valid UK mobile number (e.g. 07123 456789).", 400)
-    if not turnstile_ok(body.get("turnstile")):
+    is_app = body.get("client") == "ios"  # native app: no Turnstile widget, token in the body
+    if not is_app and not turnstile_ok(body.get("turnstile")):
         return _error("Verification failed. Please refresh and try again.", 400)
     if not email_domain_ok(domain):
         return _error("That email domain can't receive mail. Check for typos.", 400)
@@ -198,6 +207,8 @@ def register():
     token = secrets.token_urlsafe(32)
     db.execute("INSERT INTO sessions (token_hash, email, expires_at) VALUES (?,?,?)",
                (_hash(token), email, now + SESSION_TTL))
+    if is_app:
+        return jsonify({"ok": True, "email": email, "name": name, "token": token})
     resp = jsonify({"ok": True, "email": email})
     resp.set_cookie(
         COOKIE, token, max_age=SESSION_TTL, httponly=True, samesite="Lax",
@@ -216,12 +227,26 @@ def me():
     email = current_email()
     if not email:
         return _error("not signed in", 401)
-    return jsonify({"email": email})
+    row = db.execute("SELECT name FROM users WHERE email=?", (email,), fetch="one")
+    return jsonify({"email": email, "name": row[0] if row else ""})
+
+
+@bp.route("/auth/account", methods=["DELETE"])
+def delete_account():
+    """Delete the signed-in user, their sessions and run log (App Store guideline 5.1.1(v))."""
+    email = current_email()
+    if not email:
+        return _error("not signed in", 401)
+    for table in ("sessions", "runs", "code_requests", "users"):
+        db.execute(f"DELETE FROM {table} WHERE email=?", (email,))
+    resp = jsonify({"ok": True})
+    resp.delete_cookie(COOKIE)
+    return resp
 
 
 @bp.route("/auth/logout", methods=["POST"])
 def logout():
-    token = request.cookies.get(COOKIE)
+    token = _request_token()
     if token:
         db.execute("DELETE FROM sessions WHERE token_hash=?", (_hash(token),))
     resp = jsonify({"ok": True})
