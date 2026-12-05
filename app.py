@@ -7,12 +7,17 @@ import time
 from urllib.parse import quote
 
 import requests
-from flask import Flask, Response, request, send_from_directory
+from flask import Flask, Response, g, request, send_from_directory
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+import auth
+import db
 
 app = Flask(__name__, static_folder="static")
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+app.register_blueprint(auth.bp)
 
 ORS_API_KEY = os.environ.get("ORS_API_KEY", "")
-APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 DB_PATH = os.environ.get("CACHE_DB", "distance_cache.db")
 
 RATE_PER_MILE = 0.45
@@ -24,7 +29,7 @@ RETRIES = 3
 RETRY_BACKOFF = 1.5
 
 POSTCODES_IO_BASE = "https://api.postcodes.io/postcodes/"
-ORS_URL = "https://api.openrouteservice.org/v2/directions/driving-car"
+ORS_URL = "https://api.heigit.org/openrouteservice/v2/directions/driving-car"  # api.openrouteservice.org retired 2026-11-24
 
 POSTCODE_RE = re.compile(r"^([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b(.*)$", re.I)
 MONTH_NAMES = (
@@ -267,12 +272,6 @@ def clean_postcode(raw):
     return normalise_postcode(m.group(1), m.group(2))
 
 
-def denied():
-    return Response(
-        json.dumps({"error": "ACCESS DENIED"}), status=401, mimetype="application/json"
-    )
-
-
 def journeys_from_body(items):
     """Pre-built journeys from the daily log -> list of {date, from, to, note, miles?}."""
     journeys = []
@@ -298,10 +297,9 @@ def journeys_from_body(items):
 
 
 @app.route("/distance", methods=["POST"])
+@auth.login_required
 def distance():
     body = request.get_json(silent=True) or {}
-    if not APP_PASSWORD or body.get("password") != APP_PASSWORD:
-        return denied()
     pf, pt = clean_postcode(body.get("from")), clean_postcode(body.get("to"))
     if not pf or not pt:
         return Response(json.dumps({"miles": None, "status": "bad_postcode_format"}),
@@ -311,11 +309,16 @@ def distance():
                     mimetype="application/json")
 
 
+@app.route("/privacy")
+def privacy():
+    return send_from_directory(app.static_folder, "privacy.html")
+
+
 @app.route("/calculate", methods=["POST"])
+@auth.login_required
 def calculate():
     body = request.get_json(silent=True) or {}
-    if not APP_PASSWORD or body.get("password") != APP_PASSWORD:
-        return denied()
+    email = g.email
     notes = body.get("notes", "")
     try:
         rate_per_mile = float(body.get("rate_per_mile") or RATE_PER_MILE)
@@ -404,6 +407,10 @@ def calculate():
             "waiting_rate_per_hour": WAITING_RATE_PER_HOUR,
         }
 
+        try:
+            auth.log_run(email, len(rows), total_miles)
+        except Exception as e:
+            print(f"[auth] failed to log run: {e}", flush=True)
         yield sse("done", {"rows": rows, "daily": daily, "summary": summary,
                            "csv": build_csv(rows, summary, claimant_name, claim_month)})
 
@@ -412,6 +419,7 @@ def calculate():
 
 
 init_db()
+db.init()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5001)), threaded=True)

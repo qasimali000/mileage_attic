@@ -62,17 +62,29 @@ Deployed on [Railway](https://railway.com) using the included `Procfile` (gunico
 | Variable | Purpose |
 |----------|---------|
 | `ORS_API_KEY` | OpenRouteService API key for driving distances |
-| `APP_PASSWORD` | Shared password gating the app |
+| `APP_PASSWORD` | Shared access password users must enter alongside their details |
+| `DATABASE_URL` | Railway Postgres connection string (users, sessions, run log). Without it, a local `users.db` SQLite file is used |
+| `SECRET_KEY` | Long random string used to hash login codes and session tokens |
+| `ADMIN_TOKEN` | Bearer token for `GET /admin/stats` |
+
+## Login & usage stats
+
+Users enter the shared access password plus their name, email and UK mobile number (details are not verified; Cloudflare Turnstile blocks bots) and get a 30-day session cookie. The details are stored in the `users` table. Each calculation is logged against the user's email.
+
+```bash
+curl -H "Authorization: Bearer $ADMIN_TOKEN" https://<your-app>/admin/stats
+```
+
+returns total users, new users (7d/30d), active users (7d/30d), total runs and miles.
 
 Note: the filesystem on Railway is ephemeral, so the distance cache resets on each deploy and rebuilds itself with use.
 
 ## API
 
-`POST /calculate` — JSON body:
+`POST /calculate` — requires a session cookie from `/auth/verify`. JSON body:
 
 ```json
 {
-  "password": "…",
   "notes": "6 June\nGL1 1YF\nGL1 4SY\n…",
   "rate_per_mile": 0.45,
   "name": "Your Name",
@@ -82,6 +94,12 @@ Note: the filesystem on Railway is ephemeral, so the distance cache resets on ea
 
 Instead of `notes` you can send `"journeys": [{"date": "2 Nov", "from": "GL1 1YF", "to": "GL4 6AU", "note": "", "miles": 3.2}]` (this is what the Daily Log export does). If `miles` is given it's used as is; otherwise it's looked up.
 
-`POST /distance` with `{"password", "from", "to"}` returns `{"from", "to", "miles", "status"}` for a single leg.
+`POST /distance` (signed in) with `{"from", "to"}` returns `{"from", "to", "miles", "status"}` for a single leg.
 
 `/calculate` responds with an SSE stream: `warning` events for skipped lines, `progress` events per journey, and a final `done` event containing rows, daily totals, summary, and the complete CSV.
+
+### iOS app
+
+The native iOS client (separate project) signs in with `POST /auth/register` plus `"client": "ios"`. That skips Turnstile and returns a `token` in the JSON body instead of setting a cookie. It then sends `Authorization: Bearer <token>` on `/calculate`, `/distance`, `/auth/me`, and `/auth/logout`.
+
+`DELETE /auth/account` deletes the signed-in user, their sessions and run log (works with the cookie or a bearer token; required by App Store guideline 5.1.1(v)).
