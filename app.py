@@ -27,12 +27,38 @@ POSTCODES_IO_BASE = "https://api.postcodes.io/postcodes/"
 ORS_URL = "https://api.openrouteservice.org/v2/directions/driving-car"
 
 POSTCODE_RE = re.compile(r"^([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b(.*)$", re.I)
+MONTH_NAMES = (
+    "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    "Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+)
+WEEKDAY_PREFIX = r"(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?,?\s+)?"
+# "2 Nov", "2nd November", "Mon 2 Nov 2026", "2 Nov, 2026"
 DATE_RE = re.compile(
-    r"^(\d{1,2})(?:st|nd|rd|th)?\s+"
-    r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
-    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?$",
+    r"^" + WEEKDAY_PREFIX + r"(\d{1,2})(?:st|nd|rd|th)?\s+(" + MONTH_NAMES + r")\.?"
+    r"(?:,?\s+\d{2,4})?:?$",
     re.I,
 )
+# UK numeric dates, day first: "2/11/2026", "02/11/26", "2/11", "2-11-2026", "2.11.2026"
+NUMERIC_DATE_RE = re.compile(
+    r"^" + WEEKDAY_PREFIX + r"(\d{1,2})\s*[/.\-]\s*(\d{1,2})(?:\s*[/.\-]\s*(\d{2}|\d{4}))?:?$",
+    re.I,
+)
+MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def parse_date_line(line):
+    """Return a display date like '2 Nov' if the line is a date header, else None."""
+    dm = DATE_RE.match(line)
+    if dm:
+        return f"{int(dm.group(1))} {dm.group(2).capitalize()}"
+    nm = NUMERIC_DATE_RE.match(line)
+    if nm:
+        day, month = int(nm.group(1)), int(nm.group(2))
+        if 1 <= day <= 31 and 1 <= month <= 12:
+            return f"{day} {MONTH_ABBR[month - 1]}"
+    return None
+
 
 db_lock = threading.Lock()
 
@@ -97,11 +123,9 @@ def parse_notes(raw):
             prev = None
             continue
 
-        dm = DATE_RE.match(line)
-        if dm:
-            day = dm.group(1)
-            month = dm.group(2).capitalize()
-            current_date = f"{day} {month}"
+        date = parse_date_line(line)
+        if date:
+            current_date = date
             prev = None
             continue
 
@@ -220,13 +244,78 @@ def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
+def lookup_distance(pc_from, pc_to):
+    """Driving miles between two normalised postcodes -> (miles, status)."""
+    miles = cache_get(pc_from, pc_to)
+    if miles is not None:
+        return miles, "cached"
+    cf = get_coordinates(pc_from)
+    ct = get_coordinates(pc_to)
+    if cf is None or ct is None:
+        return None, f"invalid_postcode({pc_from if cf is None else pc_to})"
+    miles, status = get_driving_distance_miles(cf, ct)
+    if miles is not None:
+        cache_put(pc_from, pc_to, miles)
+    time.sleep(SLEEP_BETWEEN_ROUTE)
+    return miles, status
+
+
+def clean_postcode(raw):
+    m = POSTCODE_RE.match(str(raw or "").strip())
+    if not m or m.group(3).strip():
+        return None
+    return normalise_postcode(m.group(1), m.group(2))
+
+
+def denied():
+    return Response(
+        json.dumps({"error": "ACCESS DENIED"}), status=401, mimetype="application/json"
+    )
+
+
+def journeys_from_body(items):
+    """Pre-built journeys from the daily log -> list of {date, from, to, note, miles?}."""
+    journeys = []
+    warnings = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        pf, pt = clean_postcode(it.get("from")), clean_postcode(it.get("to"))
+        date = str(it.get("date", "")).strip()[:20]
+        if not pf or not pt or not date:
+            warnings.append(f"Skipped bad journey: {it.get('from')} -> {it.get('to')}")
+            continue
+        miles = it.get("miles")
+        try:
+            miles = float(miles) if miles is not None else None
+            if miles is not None and not 0 <= miles < 2000:
+                miles = None
+        except (TypeError, ValueError):
+            miles = None
+        journeys.append({"date": date, "from": pf, "to": pt,
+                         "note": str(it.get("note", "")).strip()[:200], "miles": miles})
+    return journeys, warnings
+
+
+@app.route("/distance", methods=["POST"])
+def distance():
+    body = request.get_json(silent=True) or {}
+    if not APP_PASSWORD or body.get("password") != APP_PASSWORD:
+        return denied()
+    pf, pt = clean_postcode(body.get("from")), clean_postcode(body.get("to"))
+    if not pf or not pt:
+        return Response(json.dumps({"miles": None, "status": "bad_postcode_format"}),
+                        mimetype="application/json")
+    miles, status = lookup_distance(pf, pt)
+    return Response(json.dumps({"from": pf, "to": pt, "miles": miles, "status": status}),
+                    mimetype="application/json")
+
+
 @app.route("/calculate", methods=["POST"])
 def calculate():
     body = request.get_json(silent=True) or {}
     if not APP_PASSWORD or body.get("password") != APP_PASSWORD:
-        return Response(
-            json.dumps({"error": "ACCESS DENIED"}), status=401, mimetype="application/json"
-        )
+        return denied()
     notes = body.get("notes", "")
     try:
         rate_per_mile = float(body.get("rate_per_mile") or RATE_PER_MILE)
@@ -236,7 +325,10 @@ def calculate():
         rate_per_mile = RATE_PER_MILE
     claimant_name = str(body.get("name", "")).strip()[:80]
     claim_month = str(body.get("month", "")).strip()[:20]
-    journeys, warnings = parse_notes(notes)
+    if "journeys" in body:
+        journeys, warnings = journeys_from_body(body.get("journeys"))
+    else:
+        journeys, warnings = parse_notes(notes)
 
     def generate():
         for w in warnings:
@@ -249,20 +341,13 @@ def calculate():
         total = len(journeys)
         rows = []
         for i, j in enumerate(journeys, 1):
-            miles = cache_get(j["from"], j["to"])
-            status = "cached"
+            miles = j.get("miles")
+            status = "saved"
             if miles is None:
-                cf = get_coordinates(j["from"])
-                ct = get_coordinates(j["to"])
-                if cf is None or ct is None:
-                    bad = j["from"] if cf is None else j["to"]
-                    status = f"invalid_postcode({bad})"
+                miles, status = lookup_distance(j["from"], j["to"])
+                if status.startswith("invalid_postcode("):
+                    bad = status[len("invalid_postcode("):-1]
                     yield sse("warning", {"message": f"Postcode not found: {bad}"})
-                else:
-                    miles, status = get_driving_distance_miles(cf, ct)
-                    if miles is not None:
-                        cache_put(j["from"], j["to"], miles)
-                    time.sleep(SLEEP_BETWEEN_ROUTE)
 
             wait_minutes = parse_wait_minutes(j["note"])
             wait_time = ""

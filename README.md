@@ -2,9 +2,21 @@
 
 A small web app for turning raw mileage notes into a tidy, claim-ready CSV.
 
-Paste your notes — date headers, one postcode per line, wait times scribbled after the postcode — and the app works out every journey's driving distance, daily totals, waiting pay, and hands you a CSV.
+Two ways to use it:
 
-## How it works
+- **Daily Log** — add postcodes on the go. Each stop is saved on your device (browser `localStorage`) and the driving miles for each leg are worked out as you add it. At the end of the month, pick the month and tap **Export CSV**.
+- **Bulk Notes** — paste a whole month of notes at once (date headers, one postcode per line, wait times after the postcode) and the app works out every journey's distance, daily totals and waiting pay, then hands you a CSV.
+
+## Daily Log
+
+1. Pick the date (defaults to today), type a postcode or tap 📍 to use your current location, add an optional note such as `30 min wait`, and tap **Add Stop**.
+2. Stops on the same day chain in order: each one is a journey from the stop above it. Reorder with ↑ / ↓ or delete with ✕.
+3. Miles appear under each stop as soon as they're worked out. If you're offline the leg stays pending and is worked out when you export.
+4. **Export CSV** builds the same CSV as Bulk Notes for the chosen month. **Copy To Bulk Notes** turns the month into notes text, so you can check or edit it in the Bulk tab. **Clear Month** deletes that month's log once you've exported it.
+
+The log lives on the device it was entered on and isn't synced. Clearing the browser/app data deletes it.
+
+## Bulk Notes
 
 1. **Paste notes** in the format you already write them:
 
@@ -16,7 +28,7 @@ Paste your notes — date headers, one postcode per line, wait times scribbled a
 
    ```
 
-   - A date line (`6 June`, `28th June`) starts a new day.
+   - A date line starts a new day. Any of these work: `6 June`, `28th June`, `Mon 2 Nov 2026`, `2/11/2026`, `02/11/26`, `2/11`, `2-11-2026`, `2.11.2026`. Numeric dates are read UK-style (day first).
    - Consecutive postcodes chain into journeys (`GL4 0RH → GL1 4SY`, `GL1 4SY → GL4 6HG`, …).
    - A blank line breaks the chain (new trip, no journey across the gap).
    - Wait annotations (`- 30 min wait`, `wait 1 hour 10 minutes`) attach to the journey leaving that stop.
@@ -68,4 +80,8 @@ Note: the filesystem on Railway is ephemeral, so the distance cache resets on ea
 }
 ```
 
-Responds with an SSE stream: `warning` events for skipped lines, `progress` events per journey, and a final `done` event containing rows, daily totals, summary, and the complete CSV.
+Instead of `notes` you can send `"journeys": [{"date": "2 Nov", "from": "GL1 1YF", "to": "GL4 6AU", "note": "", "miles": 3.2}]` (this is what the Daily Log export does). If `miles` is given it's used as is; otherwise it's looked up.
+
+`POST /distance` with `{"password", "from", "to"}` returns `{"from", "to", "miles", "status"}` for a single leg.
+
+`/calculate` responds with an SSE stream: `warning` events for skipped lines, `progress` events per journey, and a final `done` event containing rows, daily totals, summary, and the complete CSV.
