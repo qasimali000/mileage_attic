@@ -2,11 +2,36 @@ import Foundation
 import Observation
 import SwiftUI   // remove(atOffsets:) / move(fromOffsets:toOffset:) for List editing
 
-/// One logged stop. Stops on the same day chain in order: each is a journey from the stop before it.
+/// One logged stop. Stops on the same day chain in order: each is a journey from the stop before it,
+/// unless the stop starts a new trip (like a blank line in the notes).
 struct LogStop: Codable, Identifiable, Hashable {
     var id = UUID()
     var postcode: String    // normalised, e.g. "GL1 1YF"
     var note: String        // e.g. "30 min wait" — counts towards the journey leaving this stop
+    var newTrip = false     // no journey from the stop before this one
+
+    init(postcode: String, note: String, newTrip: Bool = false) {
+        self.postcode = postcode
+        self.note = note
+        self.newTrip = newTrip
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, postcode, note, newTrip }
+
+    // Logs saved before new trips existed have no `newTrip` key.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        postcode = try c.decode(String.self, forKey: .postcode)
+        note = try c.decode(String.self, forKey: .note)
+        newTrip = try c.decodeIfPresent(Bool.self, forKey: .newTrip) ?? false
+    }
+}
+
+/// One journey within a day: from the stop before `to`.
+struct LogLeg {
+    let from: LogStop
+    let to: LogStop
 }
 
 /// One journey sent to `/calculate` as `journeys` (miles nil = let the server work it out).
@@ -92,24 +117,28 @@ final class LogStore {
 
     func miles(from: String, to: String) -> Double? { file.legs[Self.legKey(from, to)] }
 
-    /// Consecutive stop pairs on a day that have no miles yet.
-    func missingLegs(on day: String) -> [(from: String, to: String)] {
+    /// The day's journeys: each stop from the one before it, skipping stops that start a new trip.
+    func legs(on day: String) -> [LogLeg] {
         let s = stops(on: day)
         guard s.count > 1 else { return [] }
-        return (1..<s.count).compactMap { i in
-            miles(from: s[i - 1].postcode, to: s[i].postcode) == nil ? (from: s[i - 1].postcode, to: s[i].postcode) : nil
-        }
+        return (1..<s.count).compactMap { i in s[i].newTrip ? nil : LogLeg(from: s[i - 1], to: s[i]) }
     }
 
-    /// Miles known so far and how many legs are still pending.
-    func total(on day: String) -> (miles: Double, pending: Int) {
-        let s = stops(on: day)
-        guard s.count > 1 else { return (0, 0) }
+    /// Journeys on a day that have no miles yet.
+    func missingLegs(on day: String) -> [(from: String, to: String)] {
+        legs(on: day)
+            .filter { miles(from: $0.from.postcode, to: $0.to.postcode) == nil }
+            .map { (from: $0.from.postcode, to: $0.to.postcode) }
+    }
+
+    /// Miles known so far, how many journeys are still pending, and how many journeys there are.
+    func total(on day: String) -> (miles: Double, pending: Int, journeys: Int) {
         var miles = 0.0, pending = 0
-        for i in 1..<s.count {
-            if let m = self.miles(from: s[i - 1].postcode, to: s[i].postcode) { miles += m } else { pending += 1 }
+        let all = legs(on: day)
+        for leg in all {
+            if let m = self.miles(from: leg.from.postcode, to: leg.to.postcode) { miles += m } else { pending += 1 }
         }
-        return (miles, pending)
+        return (miles, pending, all.count)
     }
 
     /// Months that have stops, newest first.
@@ -123,29 +152,39 @@ final class LogStore {
     }
 
     func journeys(inMonth month: String) -> [JourneyInput] {
-        days(inMonth: month).flatMap { day -> [JourneyInput] in
-            let s = stops(on: day)
-            guard s.count > 1 else { return [] }
-            return (1..<s.count).map { i in
-                JourneyInput(date: Self.label(forDay: day), from: s[i - 1].postcode, to: s[i].postcode,
-                             note: s[i - 1].note, miles: miles(from: s[i - 1].postcode, to: s[i].postcode))
+        days(inMonth: month).flatMap { day in
+            legs(on: day).map { leg in
+                JourneyInput(date: Self.label(forDay: day), from: leg.from.postcode, to: leg.to.postcode,
+                             note: leg.from.note, miles: miles(from: leg.from.postcode, to: leg.to.postcode))
             }
         }
     }
 
     /// The month as notes text in the format the bulk notes screen and `parse_notes` read.
+    /// A new trip becomes a blank line, which breaks the chain there too.
     func notesText(inMonth month: String) -> String {
-        days(inMonth: month).map { day in
-            ([Self.label(forDay: day)] + stops(on: day).map { $0.note.isEmpty ? $0.postcode : "\($0.postcode) - \($0.note)" })
-                .joined(separator: "\n")
+        days(inMonth: month).map { day -> String in
+            var lines = [Self.label(forDay: day)]
+            for (i, stop) in stops(on: day).enumerated() {
+                if i > 0 && stop.newTrip { lines.append("") }
+                lines.append(stop.note.isEmpty ? stop.postcode : "\(stop.postcode) - \(stop.note)")
+            }
+            return lines.joined(separator: "\n")
         }
         .joined(separator: "\n\n")
     }
 
     // MARK: Editing
 
-    func add(_ postcode: String, note: String, on day: String) {
-        file.days[day, default: []].append(LogStop(postcode: postcode, note: note))
+    func add(_ postcode: String, note: String, newTrip: Bool = false, on day: String) {
+        let first = stops(on: day).isEmpty
+        file.days[day, default: []].append(LogStop(postcode: postcode, note: note, newTrip: newTrip && !first))
+        save()
+    }
+
+    func toggleNewTrip(for stopID: UUID, on day: String) {
+        guard let i = file.days[day]?.firstIndex(where: { $0.id == stopID }) else { return }
+        file.days[day]?[i].newTrip.toggle()
         save()
     }
 

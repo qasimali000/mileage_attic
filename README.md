@@ -10,7 +10,7 @@ Two ways to use it:
 ## Daily Log
 
 1. Pick the date (defaults to today), type a postcode or tap 📍 to use your current location, add an optional note such as `30 min wait`, and tap **Add Stop**.
-2. Stops on the same day chain in order: each one is a journey from the stop above it. Reorder with ↑ / ↓ or delete with ✕.
+2. Stops on the same day chain in order: each one is a journey from the stop above it. To start a separate trip on the same day, tick **Start a new trip here** when adding the stop, or tap ⤓ on a stop already logged: there's no journey from the stop above it (like a blank line in Bulk Notes). Reorder with ↑ / ↓ or delete with ✕.
 3. Miles appear under each stop as soon as they're worked out. If you're offline the leg stays pending and is worked out when you export.
 4. **Export CSV** builds the same CSV as Bulk Notes for the chosen month. **Copy To Bulk Notes** turns the month into notes text, so you can check or edit it in the Bulk tab. **Clear Month** deletes that month's log once you've exported it.
 

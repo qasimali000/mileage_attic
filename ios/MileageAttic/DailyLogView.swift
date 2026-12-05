@@ -17,6 +17,7 @@ struct DailyLogView: View {
     @State private var date = Date()
     @State private var postcode = ""
     @State private var note = ""
+    @State private var newTrip = false
     @State private var month = LogStore.monthKey(Date())
     @State private var didPickMonth = false
     @State private var locating = false
@@ -76,7 +77,7 @@ struct DailyLogView: View {
             } message: {
                 Text("That month already has notes. They'll be replaced with this log.")
             }
-            .task(id: [day] + log.stops(on: day).map(\.postcode)) { await fetchMissingLegs() }
+            .task(id: [day] + log.stops(on: day).map { $0.postcode + ($0.newTrip ? "|new" : "") }) { await fetchMissingLegs() }
             .onAppear(perform: pickDefaultMonth)
         }
     }
@@ -112,6 +113,16 @@ struct DailyLogView: View {
                 .submitLabel(.done)
                 .focused($focus, equals: .note)
                 .onSubmit(addStop)
+
+            if !log.stops(on: day).isEmpty {
+                Toggle(isOn: $newTrip) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Start a new trip").font(.system(size: 15, weight: .semibold))
+                        Text("No journey from the previous stop").font(.system(size: 12)).foregroundStyle(Color.ink.opacity(0.6))
+                    }
+                }
+                .tint(.atticGreen)
+            }
 
             HStack(spacing: 12) {
                 Button(action: addStop) { Label("Add stop", systemImage: "plus") }
@@ -160,6 +171,15 @@ struct DailyLogView: View {
                                 editingStop = stop
                             } label: { Label("Note", systemImage: "square.and.pencil") }
                             .tint(.atticOrange)
+                            if i > 0 {
+                                Button {
+                                    log.toggleNewTrip(for: stop.id, on: day)
+                                } label: {
+                                    Label(stop.newTrip ? "Join trip" : "New trip",
+                                          systemImage: stop.newTrip ? "arrow.up.to.line" : "arrow.down.to.line")
+                                }
+                                .tint(.ink)
+                            }
                         }
                 }
                 .onDelete { log.delete(at: $0, on: day) }
@@ -173,13 +193,13 @@ struct DailyLogView: View {
             }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                if stops.count > 1 {
+                if log.total(on: day).journeys > 0 {
                     let t = log.total(on: day)
                     Text(String(format: "Day total: %.2f mi", t.miles) + (t.pending > 0 ? " (+\(t.pending) pending)" : ""))
                         .font(.mono(13).weight(.bold))
                         .foregroundStyle(Color.ink)
                 }
-                Text("Stops are chained in order: each one is a journey from the stop above. A wait note counts towards the journey leaving that stop. Swipe right to edit a note, left to delete.")
+                Text("Stops are chained in order: each one is a journey from the stop above. A wait note counts towards the journey leaving that stop. Swipe right to edit a note or start a new trip from a stop, left to delete.")
                     .font(.system(size: 12))
             }
         }
@@ -187,7 +207,14 @@ struct DailyLogView: View {
 
     private func stopRow(_ stop: LogStop, previous: LogStop?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let previous { legLine(from: previous.postcode, to: stop.postcode) }
+            if previous != nil && stop.newTrip {
+                Text("— new trip —")
+                    .font(.mono(11).weight(.bold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(Color.ink.opacity(0.65))
+            } else if let previous {
+                legLine(from: previous.postcode, to: stop.postcode)
+            }
             HStack(alignment: .firstTextBaseline) {
                 Text(stop.postcode).font(.mono(16).weight(.bold))
                 if !stop.note.isEmpty {
@@ -304,9 +331,9 @@ struct DailyLogView: View {
         }
     }
 
-    private func dayDetail(_ day: String, _ t: (miles: Double, pending: Int)) -> String {
+    private func dayDetail(_ day: String, _ t: (miles: Double, pending: Int, journeys: Int)) -> String {
         let count = log.stops(on: day).count
-        if count < 2 { return "\(count) stop · needs 2+" }
+        if t.journeys == 0 { return "\(count) stop\(count == 1 ? "" : "s") · needs 2+" }
         return "\(count) stops · " + String(format: "%.2f mi", t.miles) + (t.pending > 0 ? " (+\(t.pending))" : "")
     }
 
@@ -333,9 +360,10 @@ struct DailyLogView: View {
                 : "\"\(postcode)\" doesn't look like a UK postcode."
             return
         }
-        log.add(pc, note: note.trimmingCharacters(in: .whitespaces), on: day)
+        log.add(pc, note: note.trimmingCharacters(in: .whitespaces), newTrip: newTrip, on: day)
         postcode = ""
         note = ""
+        newTrip = false
         month = String(day.prefix(7))
         focus = .postcode
     }

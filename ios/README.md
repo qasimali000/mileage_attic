@@ -9,7 +9,7 @@ Native SwiftUI client for The Mileage Attic. It talks to the Flask backend in th
 
 ## Two tabs
 
-- **Daily Log** — add postcodes on the go (type one or tap the location button), with an optional note or wait timer per stop. Stops are saved on the phone (`dailylog.json` in Application Support) and each leg's miles are fetched from `/distance` as soon as it's added, so at the end of the month **Export CSV** is instant. Legs that couldn't be worked out (offline, say) are filled in during the export. **Copy to bulk notes** turns a month's log into notes text in the Bulk Notes tab.
+- **Daily Log** — add postcodes on the go (type one or tap the location button), with an optional note or wait timer per stop. Turn on **Start a new trip** (or swipe right on a stop › New trip) for a separate trip on the same day: no journey from the stop before it. Stops are saved on the phone (`dailylog.json` in Application Support) and each leg's miles are fetched from `/distance` as soon as it's added, so at the end of the month **Export CSV** is instant. Legs that couldn't be worked out (offline, say) are filled in during the export. **Copy to bulk notes** turns a month's log into notes text in the Bulk Notes tab.
 - **Bulk Notes** — the original screen: a month of notes text, calculated all at once. Date lines can be `24 November`, `2/11/2026`, `02/11/26` or `2/11` (day first).
 
 ## Backend endpoints used

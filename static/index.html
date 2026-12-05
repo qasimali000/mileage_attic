@@ -102,6 +102,19 @@
     margin-left: 18px;
   }
   .leg.bad { color: #a00000; font-weight: 700; }
+  .leg.trip {
+    border-left: none;
+    margin: 6px 0;
+    padding: 4px 0;
+    text-align: center;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    border-top: 1.5px dashed var(--ink);
+  }
+  .icon-btn.on { background: var(--orange); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; margin-bottom: 14px; cursor: pointer; }
+  .check input { width: 18px; height: 18px; accent-color: var(--ink); }
   .empty { font-size: 13px; opacity: 0.7; padding: 6px 0; }
   .month-days .day { cursor: pointer; }
   .month-days .day:hover { background: #fff; }
@@ -467,13 +480,18 @@
             <input type="text" id="logNote" placeholder="e.g. 30 min wait" enterkeyhint="done">
           </label>
         </div>
+        <label class="check hidden" id="newTripRow">
+          <input type="checkbox" id="logNewTrip">
+          Start a new trip here (no journey from the previous stop)
+        </label>
         <div class="err" id="logErr"></div>
         <button class="btn primary wide" id="addStopBtn">+ Add Stop</button>
 
         <div class="sub-title" id="dayTitle">Stops</div>
         <ul class="stops" id="stopList"></ul>
         <div class="hint">Stops on the same day are chained in order: each one is a journey
-          from the stop above it. A wait note counts towards the journey leaving that stop.</div>
+          from the stop above it. A wait note counts towards the journey leaving that stop.
+          Tap ⤓ on a stop to start a new trip from it (no journey from the stop above).</div>
       </div>
 
       <div class="card" style="margin-top: 28px;">
@@ -845,26 +863,37 @@ GL4 6JQ"></textarea>
     renderMonth();
   }
 
-  function fetchMissingLegs(stops) {
+  // A day's journeys: each stop from the one above it, except where a stop starts a new trip.
+  function dayLegs(stops) {
+    const out = [];
     for (let i = 1; i < stops.length; i++) {
-      const k = legKey(stops[i - 1].pc, stops[i].pc);
-      if (!(k in legs) && !(k in legFails)) fetchLeg(stops[i - 1].pc, stops[i].pc);
+      if (stops[i].trip) continue;
+      out.push({ i, from: stops[i - 1].pc, to: stops[i].pc, note: stops[i - 1].note || "" });
+    }
+    return out;
+  }
+
+  function fetchMissingLegs(stops) {
+    for (const l of dayLegs(stops)) {
+      const k = legKey(l.from, l.to);
+      if (!(k in legs) && !(k in legFails)) fetchLeg(l.from, l.to);
     }
   }
 
   function dayMiles(stops) {
     let miles = 0, pending = 0;
-    for (let i = 1; i < stops.length; i++) {
-      const v = legs[legKey(stops[i - 1].pc, stops[i].pc)];
+    for (const l of dayLegs(stops)) {
+      const v = legs[legKey(l.from, l.to)];
       if (v === undefined) pending++; else miles += v;
     }
-    return { miles, pending };
+    return { miles, pending, journeys: dayLegs(stops).length };
   }
 
   function renderDay() {
     const iso = $("logDate").value;
     const stops = logData[iso] || [];
     $("dayTitle").textContent = `Stops — ${iso ? labelDate(iso) : ""}`;
+    $("newTripRow").classList.toggle("hidden", !stops.length);
     const ul = $("stopList");
     if (!stops.length) {
       ul.innerHTML = `<li class="empty">No stops logged for this day yet.</li>`;
@@ -872,13 +901,17 @@ GL4 6JQ"></textarea>
     }
     let html = "";
     stops.forEach((s, i) => {
-      if (i > 0) {
+      if (i > 0 && s.trip) {
+        html += `<li class="leg trip">New trip</li>`;
+      } else if (i > 0) {
         const k = legKey(stops[i - 1].pc, s.pc);
         if (k in legs) html += `<li class="leg">↓ ${legs[k].toFixed(2)} mi</li>`;
         else if (k in legFails) html += `<li class="leg bad">↓ ${esc(legFails[k])} <button class="icon-btn" data-retry="${i}" style="padding:2px 8px;font-size:11px;">retry</button></li>`;
         else html += `<li class="leg">↓ … mi (worked out when online)</li>`;
       }
       html += `<li class="stop"><span class="pc">${esc(s.pc)}</span><span class="nt">${esc(s.note || "")}</span>
+        <button class="icon-btn ${s.trip ? "on" : ""}" data-trip="${i}" ${i === 0 ? "disabled" : ""}
+          title="${s.trip ? "Join the trip above" : "Start a new trip from this stop"}">⤓</button>
         <button class="icon-btn" data-up="${i}" ${i === 0 ? "disabled" : ""} title="Move up">↑</button>
         <button class="icon-btn" data-down="${i}" ${i === stops.length - 1 ? "disabled" : ""} title="Move down">↓</button>
         <button class="icon-btn" data-del="${i}" title="Delete">✕</button></li>`;
@@ -906,7 +939,7 @@ GL4 6JQ"></textarea>
       const stops = logData[d];
       const { miles, pending } = dayMiles(stops);
       total += miles; pendingTotal += pending;
-      const extra = stops.length < 2 ? " — needs 2+ stops" : pending ? ` (+${pending} pending)` : "";
+      const extra = !dayMiles(stops).journeys ? " — needs 2+ stops" : pending ? ` (+${pending} pending)` : "";
       return `<div class="day" data-day="${d}"><b>${labelDate(d)}</b><span>${stops.length} stops · ${miles.toFixed(2)} mi${extra}</span></div>`;
     }).join("") +
       `<div class="day"><b>Total so far</b><span>${total.toFixed(2)} mi${pendingTotal ? ` (+${pendingTotal} pending)` : ""}</span></div>`;
@@ -920,10 +953,13 @@ GL4 6JQ"></textarea>
     if (!iso) { $("logErr").textContent = "Pick a date."; return; }
     if (!pc) { $("logErr").textContent = "That doesn't look like a UK postcode."; return; }
     const stops = (logData[iso] = logData[iso] || []);
-    stops.push({ pc, note: $("logNote").value.trim() });
+    const stop = { pc, note: $("logNote").value.trim() };
+    if (stops.length && $("logNewTrip").checked) stop.trip = true;
+    stops.push(stop);
     saveLog();
     $("logPc").value = "";
     $("logNote").value = "";
+    $("logNewTrip").checked = false;
     $("logMonth").value = iso.slice(0, 7);
     renderDay();
     renderMonth();
@@ -949,6 +985,9 @@ GL4 6JQ"></textarea>
     if (b.dataset.retry !== undefined) {
       const i = +b.dataset.retry;
       delete legFails[legKey(stops[i - 1].pc, stops[i].pc)];
+    } else if (b.dataset.trip !== undefined) {
+      const s = stops[+b.dataset.trip];
+      if (s.trip) delete s.trip; else s.trip = true;
     } else if (b.dataset.del !== undefined) {
       const i = +b.dataset.del;
       if (!confirm(`Delete ${stops[i].pc}?`)) return;
@@ -1006,13 +1045,9 @@ GL4 6JQ"></textarea>
   function monthJourneys() {
     const journeys = [];
     for (const d of monthEntries()) {
-      const stops = logData[d];
-      for (let i = 1; i < stops.length; i++) {
-        const k = legKey(stops[i - 1].pc, stops[i].pc);
-        journeys.push({
-          date: labelDate(d), from: stops[i - 1].pc, to: stops[i].pc,
-          note: stops[i - 1].note || "", miles: k in legs ? legs[k] : null,
-        });
+      for (const l of dayLegs(logData[d])) {
+        const k = legKey(l.from, l.to);
+        journeys.push({ date: labelDate(d), from: l.from, to: l.to, note: l.note, miles: k in legs ? legs[k] : null });
       }
     }
     return journeys;
@@ -1038,7 +1073,9 @@ GL4 6JQ"></textarea>
     const days = monthEntries();
     if (!days.length) return;
     $("notes").value = days.map((d) =>
-      labelDate(d) + "\n\n" + logData[d].map((s) => s.pc + (s.note ? " - " + s.note : "")).join("\n")
+      labelDate(d) + "\n\n" + logData[d].map((s, i) =>
+        (i > 0 && s.trip ? "\n" : "") + s.pc + (s.note ? " - " + s.note : "")   // blank line = new trip
+      ).join("\n")
     ).join("\n\n");
     const [y, m] = $("logMonth").value.split("-").map(Number);
     $("monthInput").value = new Date(y, m - 1, 1).toLocaleString("en-GB", { month: "long" });
