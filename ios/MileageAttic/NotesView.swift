@@ -189,7 +189,7 @@ struct NotesView: View {
 
     private func startRun() {
         let m = store.selected
-        run = RunRequest(notes: m.text, ratePerMile: m.ratePerMile > 0 ? m.ratePerMile : NotesStore.defaultRate,
+        run = RunRequest(input: .notes(m.text), ratePerMile: m.ratePerMile > 0 ? m.ratePerMile : NotesStore.defaultRate,
                          name: appState.name, month: m.monthName)
     }
 
@@ -203,8 +203,10 @@ struct NotesView: View {
 
 struct RunRequest: Identifiable {
     let id = UUID()
-    let notes: String
+    let input: API.Input
     let ratePerMile: Double
     let name: String
     let month: String
+    /// Called with the finished result, e.g. so the daily log can keep miles the server worked out.
+    var onDone: (@MainActor (CalcResult) -> Void)? = nil
 }

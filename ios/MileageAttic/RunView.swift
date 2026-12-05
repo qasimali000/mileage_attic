@@ -60,7 +60,7 @@ struct RunView: View {
                     Text("Reading your notes…").font(.display(20))
                 }
             }
-            Text("Repeat journeys come from the cache instantly. New ones take a moment each.")
+            Text("Journeys already worked out are instant. New ones take a moment each.")
                 .font(.mono(12))
                 .foregroundStyle(Color.ink.opacity(0.7))
             VStack(spacing: 0) {
@@ -95,7 +95,7 @@ struct RunView: View {
     private func calculate() async {
         guard let token = appState.token else { return }
         do {
-            for try await event in API.calculate(token: token, notes: request.notes, ratePerMile: request.ratePerMile,
+            for try await event in API.calculate(token: token, input: request.input, ratePerMile: request.ratePerMile,
                                                  name: request.name, month: request.month) {
                 switch event {
                 case .warning(let w): warnings.append(w)
@@ -107,6 +107,7 @@ struct RunView: View {
                         error = "No journeys found. Each day needs a date line (e.g. \"24 November\") followed by at least two postcodes."
                     } else {
                         result = r
+                        request.onDone?(r)
                     }
                 }
             }

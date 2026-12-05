@@ -73,6 +73,18 @@ enum API {
         _ = try await send(request("auth/account", method: "DELETE", token: token), as: OK.self)
     }
 
+    // MARK: Distance (one leg, for the daily log)
+
+    struct DistanceResult: Decodable {
+        let miles: Double?
+        let status: String
+    }
+
+    static func distance(token: String, from: String, to: String) async throws -> DistanceResult {
+        try await send(request("distance", method: "POST", token: token, body: ["from": from, "to": to]),
+                       as: DistanceResult.self)
+    }
+
     // MARK: Calculate (Server-Sent Events)
 
     enum Event {
@@ -83,13 +95,22 @@ enum API {
 
     private struct Warning: Decodable { let message: String }
 
-    static func calculate(token: String, notes: String, ratePerMile: Double, name: String, month: String) -> AsyncThrowingStream<Event, Error> {
+    /// What to calculate: bulk notes text, or the daily log's journeys (with any miles already known).
+    enum Input {
+        case notes(String)
+        case journeys([JourneyInput])
+    }
+
+    static func calculate(token: String, input: Input, ratePerMile: Double, name: String, month: String) -> AsyncThrowingStream<Event, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var req = request("calculate", method: "POST", token: token, body: [
-                        "notes": notes, "rate_per_mile": ratePerMile, "name": name, "month": month,
-                    ])
+                    var body: [String: Any] = ["rate_per_mile": ratePerMile, "name": name, "month": month]
+                    switch input {
+                    case .notes(let text): body["notes"] = text
+                    case .journeys(let list): body["journeys"] = list.map(\.json)
+                    }
+                    var req = request("calculate", method: "POST", token: token, body: body)
                     req.timeoutInterval = 600  // uncached months take a few minutes
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     let (bytes, resp) = try await URLSession.shared.bytes(for: req)

@@ -93,7 +93,9 @@ final class NotesStore {
         var notes = selected
         let header = Self.dayHeaderFormatter.string(from: date)
         var text = notes.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if Self.lastDateHeader(in: text)?.caseInsensitiveCompare(header) != .orderedSame {
+        let today = Calendar(identifier: .gregorian).dateComponents([.day, .month], from: date)
+        let last = Self.lastDateHeader(in: text).flatMap { Self.dayAndMonth(of: $0) }
+        if last?.day != today.day || last?.month != today.month {
             text += text.isEmpty ? header : "\n\n\(header)"
         }
         text += "\n\(postcode)\n"
@@ -123,9 +125,33 @@ final class NotesStore {
     }
 
     private static let postcodeRegex = try! NSRegularExpression(pattern: #"^\s*[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b"#, options: .caseInsensitive)
+    // Keep in step with DATE_RE / NUMERIC_DATE_RE in app.py.
+    private static let weekday = #"(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?,?\s+)?"#
     private static let dateRegex = try! NSRegularExpression(
-        pattern: #"^\d{1,2}(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?$"#,
+        pattern: "^" + weekday + #"(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?:,?\s+\d{2,4})?:?$"#,
         options: .caseInsensitive)
+    /// UK numeric dates, day first: 2/11/2026, 02/11/26, 2/11, 2-11-2026, 2.11.2026
+    private static let numericDateRegex = try! NSRegularExpression(
+        pattern: "^" + weekday + #"(\d{1,2})\s*[/.\-]\s*(\d{1,2})(?:\s*[/.\-]\s*(?:\d{2}|\d{4}))?:?$"#,
+        options: .caseInsensitive)
+    private static let monthPrefixes = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+    /// Day and month of a date header line ("24 November", "2/11/2026"), or nil if it isn't one.
+    static func dayAndMonth(of line: String) -> (day: Int, month: Int)? {
+        let range = NSRange(line.startIndex..., in: line)
+        let group = { (m: NSTextCheckingResult, i: Int) in Range(m.range(at: i), in: line).map { String(line[$0]) } ?? "" }
+        if let m = dateRegex.firstMatch(in: line, range: range),
+           let day = Int(group(m, 1)),
+           let month = monthPrefixes.firstIndex(of: String(group(m, 2).lowercased().prefix(3))) {
+            return (day, month + 1)
+        }
+        if let m = numericDateRegex.firstMatch(in: line, range: range),
+           let day = Int(group(m, 1)), let month = Int(group(m, 2)),
+           (1...31).contains(day), (1...12).contains(month) {
+            return (day, month)
+        }
+        return nil
+    }
 
     static func isPostcodeLine(_ line: String) -> Bool {
         postcodeRegex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
@@ -134,7 +160,7 @@ final class NotesStore {
     static func lastDateHeader(in text: String) -> String? {
         text.components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .last { dateRegex.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+            .last { dayAndMonth(of: $0) != nil }
     }
 
     // MARK: Persistence
