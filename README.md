@@ -2,7 +2,7 @@
 
 A small web app for turning raw mileage notes into a tidy, claim-ready CSV.
 
-Two ways to use it:
+There is a web version and a native [iOS app](ios/README.md), both using the same Flask backend. Two ways to use it:
 
 - **Daily Log** — add postcodes on the go. Each stop is saved on your device (browser `localStorage`) and the driving miles for each leg are worked out as you add it. At the end of the month, pick the month and tap **Export CSV**.
 - **Bulk Notes** — paste a whole month of notes at once (date headers, one postcode per line, wait times after the postcode) and the app works out every journey's distance, daily totals and waiting pay, then hands you a CSV.
@@ -57,7 +57,7 @@ python app.py
 
 ## Deploying
 
-Deployed on [Railway](https://railway.com) using the included `Procfile` (gunicorn). Set two environment variables on the service:
+Deployed on [Railway](https://railway.com) using the included `Procfile` (gunicorn). Set these environment variables on the service:
 
 | Variable | Purpose |
 |----------|---------|
@@ -100,6 +100,6 @@ Instead of `notes` you can send `"journeys": [{"date": "2 Nov", "from": "GL1 1YF
 
 ### iOS app
 
-The native iOS client (separate project) signs in with `POST /auth/register` plus `"client": "ios"`. That skips Turnstile and returns a `token` in the JSON body instead of setting a cookie. It then sends `Authorization: Bearer <token>` on `/calculate`, `/distance`, `/auth/me`, and `/auth/logout`.
+The native SwiftUI client is in [ios/](ios/README.md). It signs in with `POST /auth/register` plus `"client": "ios"`. That skips Turnstile and returns a `token` in the JSON body instead of setting a cookie. It then sends `Authorization: Bearer <token>` on `/calculate`, `/distance`, `/auth/me`, and `/auth/logout`.
 
 `DELETE /auth/account` deletes the signed-in user, their sessions and run log (works with the cookie or a bearer token; required by App Store guideline 5.1.1(v)).
